@@ -12,6 +12,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage.shared
 local Network = require(Shared.Network)
+local HUDOverlay = require(script.Parent.Parent.ui.HUDOverlay)
+local AquariumUI = require(script.Parent.Parent.ui.AquariumUI)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -73,6 +75,72 @@ local ui: FishingUIState = {
 	currentPhase = nil,
 	isActive = false,
 }
+
+-- =============================================================================
+-- Integration Wiring Helpers
+-- Bridges to the UI modules through globals registered by KnitBootstrap.client.
+--   _G.SetFishingActive(active)  -> HUDOverlay.SetFishingActive (fade HUD)
+--   _G.OnCatchResult(...)        -> FishDexUI.RecordCatch (collection tracking)
+-- The type() guard keeps this safe if the bootstrap globals are ever missing.
+-- =============================================================================
+
+local function setFishingActive(active: boolean)
+	if type(_G.SetFishingActive) == "function" then
+		_G.SetFishingActive(active)
+	end
+end
+
+local function onCatchResult(speciesId: string, weightKg: number, shiny: boolean?)
+	if type(_G.OnCatchResult) == "function" then
+		_G.OnCatchResult(speciesId, weightKg, shiny)
+	end
+end
+
+-- =============================================================================
+-- Aquarium Display (client-side mirror)
+-- "Display" on the reveal places the caught fish into the aquarium. In
+-- production the server owns aquarium state (PlayerDataService); for the MVP
+-- integration we keep a local mirror and push it into AquariumUI via its
+-- public API. Replace with server inventory data when that ships.
+-- =============================================================================
+
+local aquariumFishInventory = {}  -- { { speciesId, speciesName, rarity, weightKg, shiny } }
+local aquariumTankLayouts = {     -- { [tank] = { theme, fish = { [slot] = speciesId }, decorations = {} } }
+	[1] = { theme = "coral_shallows", fish = {}, decorations = {} },
+}
+
+local function placeFishInAquarium(fishData: any)
+	if not fishData or not fishData.speciesId then return end
+
+	-- Add to tray inventory (dedupe by speciesId; one entry per species)
+	local existing = false
+	for _, entry in aquariumFishInventory do
+		if entry.speciesId == fishData.speciesId then
+			existing = true
+			break
+		end
+	end
+	if not existing then
+		table.insert(aquariumFishInventory, {
+			speciesId = fishData.speciesId,
+			speciesName = fishData.speciesName,
+			rarity = fishData.rarity,
+			weightKg = fishData.weight_kg,
+			shiny = fishData.shiny,
+		})
+	end
+
+	-- Place into first free slot of tank 1 (MVP: single tank)
+	for slot = 1, 6 do
+		if not aquariumTankLayouts[1].fish[slot] then
+			aquariumTankLayouts[1].fish[slot] = fishData.speciesId
+			break
+		end
+	end
+
+	AquariumUI.SetFishInventory(aquariumFishInventory)
+	AquariumUI.SetTankLayouts(aquariumTankLayouts)
+end
 
 -- =============================================================================
 -- UI Construction (creates screen elements once on init)
@@ -545,12 +613,22 @@ local function wireSignals()
 		hideFightUI()
 		hideWaitUI()
 
+		-- Fight ended (win or lose) — restore the HUD
+		setFishingActive(false)
+
 		if payload.success then
 			ui.fishData = payload.fishData
 			ui.xpAwarded = payload.xpAwarded
 			ui.coinsAwarded = payload.coinsAwarded
 			ui.wasPerfectCatch = payload.wasPerfectCatch
 			ui.wasFirstCatch = payload.wasFirstCatch
+
+			-- Feed catch data into the Fish-Dex via the bootstrap bridge
+			local fishData = payload.fishData
+			if fishData then
+				onCatchResult(fishData.speciesId, fishData.weight_kg, fishData.shiny)
+			end
+
 			showRevealUI(payload)
 		else
 			-- Failed — show brief message and reset
@@ -572,6 +650,21 @@ local function wireSignals()
 				end
 			end)
 		end
+
+		-- Activate the HUD coop partner panel (GDD cooperative legendary).
+		-- The server only names the species at this stage; per-player partner
+		-- chips will need a server CooperativeFightStarted/CooperativeFightUpdate
+		-- payload carrying participant names (not wired server-side yet).
+		HUDOverlay.SetCoopActive(true)
+		HUDOverlay.SetCoopPlayers({
+			{ name = payload.speciesName or "Legendary", status = "linked" },
+		})
+
+		-- Deactivate when the pool expires
+		local poolLifetime = payload.timeRemaining or 30
+		task.delay(poolLifetime, function()
+			HUDOverlay.SetCoopActive(false)
+		end)
 	end)
 end
 
@@ -648,6 +741,9 @@ local function showFightUI()
 	ui._refs.fightFrame.Visible = true
 	ui.currentPhase = "fight"
 	ui.fightInputThrottle = tick()
+
+	-- Fight phase begins — fade the HUD out so it stays out of the way
+	setFishingActive(true)
 end
 
 local function hideFightUI()
@@ -774,6 +870,9 @@ local function showRevealUI(payload)
 		resetFishingState()
 	end)
 	refs.displayButton.MouseButton1Click:Once(function()
+		-- "Display" places the caught fish into the aquarium
+		placeFishInAquarium(ui.fishData)
+		AquariumUI.Open()
 		resetFishingState()
 	end)
 end
@@ -818,6 +917,9 @@ local function resetFishingState()
 	if ui.fishingFrame then
 		ui.fishingFrame.Visible = false
 	end
+
+	-- Safety net: never leave the HUD faded after fishing ends/resets
+	setFishingActive(false)
 end
 
 -- =============================================================================
