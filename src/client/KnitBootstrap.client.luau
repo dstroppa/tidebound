@@ -9,8 +9,25 @@ local FishDexUI = require(script.Parent.ui.FishDexUI)
 local AquariumUI = require(script.Parent.ui.AquariumUI)
 local ShopUI = require(script.Parent.ui.ShopUI)
 HUDOverlay.Init(); FishDexUI.Init(); AquariumUI.Init(); ShopUI.Init()
-HUDOverlay.SetOnOpenDex(FishDexUI.Open)
-HUDOverlay.SetOnOpenAquarium(AquariumUI.Open)
-HUDOverlay.SetOnOpenShop(ShopUI.Open)
+
+-- After UI init, wire callbacks
+HUDOverlay.SetOnOpenDex(function() FishDexUI.Open() end)
+HUDOverlay.SetOnOpenAquarium(function() AquariumUI.Open() end)
+HUDOverlay.SetOnOpenShop(function() ShopUI.Open() end)
+
+-- Opening the Fish-Dex restores the HUD if a cast/fight had faded it out.
 FishDexUI.SetOnOpen(function() HUDOverlay.SetFishingActive(false) end)
+
+-- Wire FishDexUI to receive catch data
+-- (CatchController will call this)
+_G.OnCatchResult = function(speciesId, weightKg, shiny)
+    FishDexUI.RecordCatch(speciesId, weightKg, shiny)
+end
+
+-- Wire HUD fishing state
+-- (CatchController will call this)
+_G.SetFishingActive = function(active)
+    HUDOverlay.SetFishingActive(active)
+end
+
 Knit.Start():catch(warn)
