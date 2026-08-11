@@ -10,10 +10,30 @@ local AquariumUI = require(script.Parent.ui.AquariumUI)
 local ShopUI = require(script.Parent.ui.ShopUI)
 HUDOverlay.Init(); FishDexUI.Init(); AquariumUI.Init(); ShopUI.Init()
 
+-- The HUD ScreenGui is built hidden (Enabled=false); make it visible so the
+-- minimap, quick access and fishing toggle actually appear in-game.
+HUDOverlay.Show()
+
 -- After UI init, wire callbacks
 HUDOverlay.SetOnOpenDex(function() FishDexUI.Open() end)
 HUDOverlay.SetOnOpenAquarium(function() AquariumUI.Open() end)
 HUDOverlay.SetOnOpenShop(function() ShopUI.Open() end)
+
+-- Fishing toggle (bottom-center "GO FISHING" button) is the MVP's only entry
+-- point into the catch loop. It toggles the rod equipped / stowed states.
+HUDOverlay.SetOnToggleFishing(function()
+    local CatchController = Knit.GetController("CatchController")
+    if not CatchController then return end
+    if CatchController:IsFishing() then
+        CatchController:StopFishing()
+        HUDOverlay.SetMode("exploration")
+    else
+        HUDOverlay.SetMode("fishing")
+        HUDOverlay.SetRod("Bamboo Rod")
+        HUDOverlay.SetBait("Basic Bait", -1)
+        CatchController:StartFishing()
+    end
+end)
 
 -- Opening the Fish-Dex restores the HUD if a cast/fight had faded it out.
 FishDexUI.SetOnOpen(function() HUDOverlay.SetFishingActive(false) end)

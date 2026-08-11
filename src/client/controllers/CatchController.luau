@@ -73,6 +73,7 @@ type FishingUIState = {
     -- Cooperative
     cooperativeJoinPoolId: string?,
     cooperativeJoinButton: TextButton?,
+    pendingCoopFight: boolean?,          -- join fired; waiting for the fight to start
 }
 
 local ui: FishingUIState = {
@@ -594,7 +595,16 @@ local function wireSignals()
 
     -- Fight updates (~20Hz from server)
     orchestatorClient.FightUpdate:Connect(function(payload)
-        if not ui.isActive or ui.currentPhase ~= "fight" then return end
+        -- A cooperative fight may start for a player who never cast (they joined
+        -- via the JOIN CO-OP FIGHT button). The server sends the first FightUpdate
+        -- the moment the fight begins, so use it to surface the fight UI.
+        if not ui.isActive and not ui.pendingCoopFight then return end
+        if ui.pendingCoopFight then
+            ui.pendingCoopFight = false
+            ui.isActive = true
+            showFightUI()
+        end
+        if ui.currentPhase ~= "fight" then return end
         ui.tensionPercent = payload.tensionPercent
         ui.fishStaminaPercent = payload.fishStaminaPercent
         ui.currentBehavior = payload.behaviorEvent
@@ -664,7 +674,7 @@ local function wireSignals()
         ui.cooperativeJoinPoolId = payload.poolId
 
         -- Create Join button if it doesn't exist
-        if not ui.cooperativeJoinButton and ui.fishingFrame then
+        if not ui.cooperativeJoinButton and ui.screenGui then
             local joinBtn = Instance.new("TextButton")
             joinBtn.Name = "CoopJoinButton"
             joinBtn.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -676,7 +686,10 @@ local function wireSignals()
             joinBtn.TextSize = 16
             joinBtn.Font = Enum.Font.GothamBlack
             joinBtn.Visible = false
-            joinBtn.Parent = ui.fishingFrame
+            -- Parent to the ScreenGui root, NOT ui.fishingFrame: the fishing
+            -- frame is hidden for players who aren't currently casting, so a
+            -- button inside it would never be visible to them.
+            joinBtn.Parent = ui.screenGui
 
             local joinStroke = Instance.new("UIStroke")
             joinStroke.Color = Color3.fromRGB(255, 215, 0)
@@ -685,6 +698,10 @@ local function wireSignals()
 
             joinBtn.MouseButton1Click:Connect(function()
                 if ui.cooperativeJoinPoolId then
+                    -- The server only starts the fight when 2+ players have
+                    -- joined; mark that we're waiting so the first FightUpdate
+                    -- can surface the fight UI for us.
+                    ui.pendingCoopFight = true
                     orchestatorClient.CooperativeJoinRequest:Fire({
                         poolId = ui.cooperativeJoinPoolId,
                     })
@@ -705,6 +722,7 @@ local function wireSignals()
         local poolLifetime = payload.timeRemaining or 30
         task.delay(poolLifetime, function()
             HUDOverlay.SetCoopActive(false)
+            ui.pendingCoopFight = false
             if ui.cooperativeJoinButton then
                 ui.cooperativeJoinButton.Visible = false
             end
@@ -785,6 +803,14 @@ end
 
 local function showFightUI()
     if not ui._refs then return end
+    -- A coop joiner may never have cast: make sure the whole fishing frame is
+    -- visible, otherwise the fight UI (its child) stays hidden.
+    if ui.fishingFrame then
+        ui.fishingFrame.Visible = true
+    end
+    if ui._refs.bobberLabel then
+        ui._refs.bobberLabel.Visible = false
+    end
     ui._refs.fightFrame.Visible = true
     ui.currentPhase = "fight"
     ui.fightInputThrottle = tick()
@@ -970,6 +996,7 @@ local function resetFishingState()
 
     -- Clean up cooperative state
     ui.cooperativeJoinPoolId = nil
+    ui.pendingCoopFight = false
     if ui.cooperativeJoinButton then
         ui.cooperativeJoinButton.Visible = false
     end
@@ -1161,6 +1188,10 @@ end
 -- =============================================================================
 -- Public API (callable from other controllers)
 -- =============================================================================
+
+function CatchController:IsFishing(): boolean
+    return ui.isActive
+end
 
 function CatchController:StartFishing()
     resetFishingState()    -- clean any stale state first

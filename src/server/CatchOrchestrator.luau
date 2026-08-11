@@ -651,7 +651,9 @@ local function sendFightUpdate(player: Player, state: PlayerFishingState)
 
     CatchOrchestrator.Client.FightUpdate:Fire(player, {
         tensionPercent = state.tensionPercent or 50,
-        fishStaminaPercent = state.fishStaminaPercent or 100,
+        -- Co-op fights pool stamina (100 × 1.5 × players), which exceeds the
+        -- client's 0-100 gauge; clamp so the fill bar renders correctly.
+        fishStaminaPercent = math.min(100, state.fishStaminaPercent or 100),
         behaviorEvent = state.currentBehavior,
         behaviorDescription = behaviorDescription,
         tensionDelta = 0, -- Client can calculate visual wobble from history
@@ -969,10 +971,16 @@ function CatchOrchestrator:handleCastRequest(player: Player, payload)
 
         -- Schedule pool expiry
         task.delay(Network.AntiCheat.COOPERATIVE_POOL_LIFETIME, function()
+            -- Always drop the pool reference. When the fight already started
+            -- (isActive == false) the participants' states are the fight's
+            -- business, so only clean up the caster's waiting state here.
+            cooperativePools[pool.poolId] = nil
             if pool.isActive then
                 pool.isActive = false
-                cooperativePools[pool.poolId] = nil
-                playerStates[player.UserId] = nil
+                local st = playerStates[player.UserId]
+                if st and st.cooperativePoolId == pool.poolId then
+                    playerStates[player.UserId] = nil
+                end
             end
         end)
 
@@ -1009,6 +1017,19 @@ function CatchOrchestrator:handleCooperativeJoin(player: Player, payload)
 
     if #pool.players >= Network.AntiCheat.COOPERATIVE_MAX_PLAYERS then
         return
+    end
+
+    -- A joining player may never have cast: give them a minimal state so the
+    -- fight can drive them (startCooperativeFight and processFightInput both
+    -- rely on playerStates[player.UserId] existing).
+    local state = playerStates[player.UserId]
+    if not state then
+        state = {
+            lastCastTime = tick(),
+            isFishing = true,
+            bobberPosition = pool.position,
+        }
+        playerStates[player.UserId] = state
     end
 
     -- Add player to pool

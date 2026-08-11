@@ -98,7 +98,7 @@ local state = {
 }
 
 local refs = {}
-local callbacks = { onOpenDex = nil, onOpenAquarium = nil, onOpenShop = nil, onOpenSettings = nil }
+local callbacks = { onOpenDex = nil, onOpenAquarium = nil, onOpenShop = nil, onOpenSettings = nil, onToggleFishing = nil }
 
 -- =============================================================================
 -- Builders
@@ -121,7 +121,7 @@ local function addStroke(frame: GuiObject, color: Color3, thickness: number, tra
 end
 
 -- Parchment chip with title + optional value, used for HUD info rows
-local function buildChip(parent: GuiObject, glyph: string?, title: string): { Frame, TextLabel, TextLabel }
+local function buildChip(parent: GuiObject, glyph: string?, title: string): (Frame, TextLabel, TextLabel)
     local chip = Instance.new("Frame")
     chip.Name = "Chip_" .. title:gsub("%s", "")
     chip.AutomaticSize = Enum.AutomaticSize.XY
@@ -286,6 +286,34 @@ local function buildGui()
         end)
     end
 
+    -- === FISHING TOGGLE (bottom-center; one instance per HUD group) ===
+    -- The MVP has no separate "rod equip" flow, so this is the only entry
+    -- point into the catch loop: tapping it calls CatchController:StartFishing().
+    local function buildFishingToggle(parent: GuiObject): TextButton
+        local btn = Instance.new("TextButton")
+        btn.Name = "FishingToggle"
+        btn.AnchorPoint = Vector2.new(0.5, 1)
+        btn.Position = UDim2.new(0.5, 0, 1, -12)
+        btn.Size = UDim2.new(0, 150, 0, 44)
+        btn.BackgroundColor3 = THEME.gold
+        btn.BackgroundTransparency = 0.05
+        btn.Text = "🎣  GO FISHING"
+        btn.TextColor3 = THEME.black
+        btn.TextSize = 16
+        btn.Font = Enum.Font.GothamBlack
+        btn.AutoButtonColor = false
+        btn.ZIndex = 15
+        addCorner(btn, 22)
+        addStroke(btn, THEME.goldDark, 2, 0.2)
+        btn.Parent = parent
+        btn.MouseButton1Click:Connect(function()
+            local cb = callbacks.onToggleFishing
+            if cb then cb() end
+        end)
+        return btn
+    end
+    refs.fishingToggle = buildFishingToggle(explorationGroup)
+
     -- === FISHING GROUP (rod, bait, biome, time, weather) ===
     local fishingGroup = Instance.new("Frame")
     fishingGroup.Name = "FishingGroup"
@@ -344,6 +372,8 @@ local function buildGui()
     coinChip.ZIndex = 20
     refs.coinChip = coinChip
     refs.coinLabel = coinLabel
+
+    refs.fishingToggleFishing = buildFishingToggle(fishingGroup)
 
     -- === COOP PARTNER PANEL (legendary fights, top-center) ===
     local coopPanel = Instance.new("Frame")
@@ -693,6 +723,8 @@ local function applySafeArea()
     -- Bottom row
     if refs.minimap then shiftBottom(refs.minimap, 12) end
     if refs.quickPanel then shiftBottom(refs.quickPanel, 12) end
+    if refs.fishingToggle then shiftBottom(refs.fishingToggle, 12) end
+    if refs.fishingToggleFishing then shiftBottom(refs.fishingToggleFishing, 12) end
 
     -- Notifications + coop drop below the top safe area
     if refs.coopPanel then
@@ -845,5 +877,6 @@ function HUDOverlay.SetOnOpenDex(callback: () -> ()) callbacks.onOpenDex = callb
 function HUDOverlay.SetOnOpenAquarium(callback: () -> ()) callbacks.onOpenAquarium = callback end
 function HUDOverlay.SetOnOpenShop(callback: () -> ()) callbacks.onOpenShop = callback end
 function HUDOverlay.SetOnOpenSettings(callback: () -> ()) callbacks.onOpenSettings = callback end
+function HUDOverlay.SetOnToggleFishing(callback: () -> ()) callbacks.onToggleFishing = callback end
 
 return HUDOverlay
