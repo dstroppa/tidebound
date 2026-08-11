@@ -45,10 +45,15 @@ tidebound/
 git clone https://github.com/dstroppa/tidebound.git
 cd tidebound
 
-# Install dependencies
-wally install
+# Install dependencies and build
+./build.sh
+```
 
-# Build and sync to Roblox Studio
+This produces `build/tidebound.rbxlx` — open it in Roblox Studio.
+
+### Live Development
+
+```bash
 rojo serve
 ```
 
